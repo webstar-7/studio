@@ -2954,13 +2954,39 @@ loadAiSettings();
 
 /* ---------------- find & replace ---------------- */
 const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function findRe() { const f = $('#fdFind').value; return f ? new RegExp(reEsc(f), $('#fdCase').checked ? 'g' : 'gi') : null; }
+// Forgiving search: imported text keeps the page's line breaks and its typography, so a space in the
+// search matches any spacing (line breaks, non-breaking spaces), and straight/curly quotes and the dashes
+// all match each other.
+function findRe() {
+  const f = $('#fdFind').value.trim(); if (!f) return null;
+  const WS = '[\\s\\u00a0\\u200b]+';
+  let src = '';
+  for (const ch of f) {
+    if (/[\s\u00a0]/.test(ch)) { if (!src.endsWith(WS)) src += WS; }
+    else if ("'’‘`".includes(ch)) src += "['’‘`]";
+    else if ('"“”'.includes(ch)) src += '["“”]';
+    else if ('-–—‐'.includes(ch)) src += '[-–—‐]';
+    else src += reEsc(ch);
+  }
+  return new RegExp(src, $('#fdCase').checked ? 'gu' : 'giu');
+}
+// When a match ran across a line break, keep a break in the replacement at about the same place,
+// so imported paragraphs keep their layout instead of turning into one long line.
+function keepBreaks(match, rep) {
+  const nl = match.indexOf('\n'); if (nl < 0 || !rep.includes(' ')) return rep;
+  const want = Math.round(nl / match.length * rep.length);
+  let best = -1; for (let i = 0; i < rep.length; i++) if (rep[i] === ' ' && (best < 0 || Math.abs(i - want) < Math.abs(best - want))) best = i;
+  return best < 0 ? rep : rep.slice(0, best) + '\n' + rep.slice(best + 1);
+}
 function findCount() {
   const re = findRe(), info = $('#fdInfo');
   if (!re) { info.textContent = 'Changes every text box on every page of this design. Handy for reusing a certificate or invoice with new names and dates.'; return; }
   let n = 0, boxes = 0; const pgs = new Set();
   doc.pages.forEach((_, i) => pageObjs(i).forEach(o => { if (o.type === 'text') { const m = String(o.text).match(re); if (m) { n += m.length; boxes++; pgs.add(i); } } }));
-  info.textContent = n ? `${n} match${n > 1 ? 'es' : ''} in ${boxes} text box${boxes > 1 ? 'es' : ''}${pageCount() > 1 ? ` on ${pgs.size} page${pgs.size > 1 ? 's' : ''}` : ''}.` : 'No matches.';
+  const noText = !doc.pages.some((_, i) => pageObjs(i).some(o => o.type === 'text'));
+  info.textContent = n ? `${n} match${n > 1 ? 'es' : ''} in ${boxes} text box${boxes > 1 ? 'es' : ''}${pageCount() > 1 ? ` on ${pgs.size} page${pgs.size > 1 ? 's' : ''}` : ''}.`
+    : noText ? (pageScan() ? 'No matches: this page is still a picture, so there is no text to search. Close this, double-click the page to make its text editable, then search again.' : 'No matches: there are no text boxes in this design yet.')
+    : 'No matches.';
 }
 let findAt = -1;
 $('#fdFind').addEventListener('input', () => { findAt = -1; findCount(); });
@@ -2985,7 +3011,7 @@ $('#fdAll').addEventListener('click', () => {
     if (o.type !== 'text') return; const t = String(o.text); const m = t.match(re); if (!m) return;
     n += m.length;
     const unwrapped = !o.curve && layoutText(o).length === t.split('\n').length;
-    o.text = t.replace(re, () => rep);
+    o.text = t.replace(re, m0 => keepBreaks(m0, rep));
     // a box that never wrapped (headings, names, imported lines) widens around its anchor instead of wrapping
     if (unwrapped) {
       const mw = measureLines(o);
@@ -2995,7 +3021,7 @@ $('#fdAll').addEventListener('click', () => {
     // layers named after their words (as PDF imports are) follow the new words
     if (o.name === t.trim().slice(0, 28)) o.name = o.text.trim().slice(0, 28) || o.name;
   });
-  if (!n) { $('#fdInfo').textContent = 'No matches.'; return; }
+  if (!n) { findCount(); return; }
   thumbCache.clear(); refreshAll(); commit(); findAt = -1;
   $('#fdInfo').textContent = `Replaced ${n} time${n > 1 ? 's' : ''}. Ctrl+Z undoes it.`;
 });
