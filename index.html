@@ -2142,8 +2142,24 @@ cv.addEventListener('dblclick', e => {
   const p = pt(e), hit = hitTest(p.x, p.y);
   if (hit && hit.type === 'text') startEdit(hit);
   else if (hit && hit.group) { select(hit.id); one(hit.id); refreshAll(); toast('Editing one part of the group. Click away to select the whole group again.'); }
-  else if (!hit) { const any = hitTest(p.x, p.y, true); if (any && any.locked) { select(any.id); toast('This layer is locked. Unlock it in Layers to edit.'); } }
+  else if (!hit) {
+    const any = hitTest(p.x, p.y, true);
+    if (any && isPageScan(any) && !textOver(any)) { readPageScan(any); return; }
+    if (any && any.locked) { select(any.id); toast('This layer is locked. Unlock it in Layers to edit.'); }
+  }
 });
+// A page brought in by PDF / Scan sits under its text as a locked 'Page background' picture.
+// When the import found no text (scan unreadable, no internet the first time, a scanner's hidden text layer),
+// that picture is all there is: these let people read its text afterwards instead of hitting a locked layer.
+const isPageScan = o => o && o.type === 'image' && /^Page background/.test(o.name || '');
+const textOver = o => objs.some(t => t.type === 'text' && !t.hidden);
+const pageScan = () => objs.find(isPageScan);
+async function readPageScan(o) {
+  if (!o) { toast('There is no scanned page here to read.'); return; }
+  if (o.rot || o.flipX || o.flipY) { toast('Straighten and un-flip the page picture first.'); return; }
+  toast('Reading the text on this page… the first time needs internet.');
+  await ocrImageObject(o);
+}
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('mousedown', e => e.preventDefault());
 stage.addEventListener('wheel', e => {
@@ -2404,7 +2420,9 @@ function docProps() {
     <div class="note">The red dashed line is the safe margin. Keep text inside it so nothing is trimmed off.</div></div>`;
   h += `<div class="sec"><h4>Text tools</h4><div class="row">
     <button class="btn" data-act="pdfDlg" style="flex:1;justify-content:center" title="Open a PDF or scan and edit its text">PDF / scan…</button>
-    <button class="btn" data-act="findDlg" style="flex:1;justify-content:center" title="Find & replace (Ctrl+H)">Find &amp; replace…</button></div></div>`;
+    <button class="btn" data-act="findDlg" style="flex:1;justify-content:center" title="Find & replace (Ctrl+H)">Find &amp; replace…</button></div>${pageScan() && !textOver() ? `
+    <div class="note" style="margin-top:8px">This page is a picture with no editable text yet.</div>
+    <div class="row"><button class="btn primary" data-act="ocrPage" style="flex:1;justify-content:center">${svg('text')} Make the page text editable</button></div>` : ''}</div>`;
   if (tool === 'pen') h += `<div class="sec"><h4>Pen colour</h4><div class="row">${color('stroke', defaults.stroke).replace('data-bind', 'data-scope="def" data-bind')}<span class="note">New drawings use this colour</span></div></div>`;
   h += `<div class="sec"><h4>Quick start</h4><div class="note">
     <b>T</b> text · <b>R</b> rectangle · <b>E</b> ellipse · <b>S</b> star · <b>I</b> photo · <b>C</b> crop · <b>X</b> eraser · <b>K</b> knife<br>
@@ -2542,6 +2560,7 @@ const ACTIONS = {
   removeBg: () => { const o = getSel(); if (o && o.type === 'image') removeBg(o, +$('#props [data-bind="_tol"]').value, $('#props [data-bind="_mode"]').value); },
   pdfDlg: () => openImport(), findDlg: () => openDlg('#findDlg'),
   ocrImage: () => { const o = getSel(); if (o && o.type === 'image') ocrImageObject(o); },
+  ocrPage: () => readPageScan(pageScan()),
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
@@ -3376,7 +3395,7 @@ async function runImport() {
     if (!made) { impSay('Stopped.'); return; }
     if (made > 1) { switchPage(0); resetHistory(); if (db) await flushSave(true); }
     closeDlg('#pdfDlg'); impSay('');
-    toast(`${made > 1 ? made + ' pages opened as one design (see the page strip below). ' : ''}${textCount ? `${textCount} text box${textCount > 1 ? 'es are' : ' is'} ready to edit` : mode === 'none' ? 'The page is in as a picture' : 'No text was found, so the page came in as a picture'}${usedOcr && textCount ? '. Check spellings from the scan' : ''}.`);
+    toast(`${made > 1 ? made + ' pages opened as one design (see the page strip below). ' : ''}${textCount ? `${textCount} text box${textCount > 1 ? 'es are' : ' is'} ready to edit` : mode === 'none' ? 'The page is in as a picture. Double-click it to make its text editable' : 'No text was found, so the page came in as a picture. Double-click it, or press Make the page text editable, to read it as a scan'}${usedOcr && textCount ? '. Check spellings from the scan' : ''}.`);
     setTool('select');
   } catch (e) {
     impSay(esc(e.message || 'Something went wrong while reading this file.'), true);
@@ -3390,7 +3409,7 @@ $('#impGo').addEventListener('click', runImport);
 async function ocrImageObject(o) {
   const img = getImg(o.asset); if (!ready(img)) return;
   const btn = $('#props [data-act="ocrImage"]'), lang = ($('#props [data-bind="_ocrLang"]') || {}).value || 'eng';
-  const say = m => { if (btn) btn.innerHTML = m.replace(/<[^>]+>/g, '').slice(0, 26); };
+  const say = m => { const t = m.replace(/<[^>]+>/g, ''); if (btn) btn.innerHTML = t.slice(0, 26); else toast(t.slice(0, 80)); };
   if (btn) btn.disabled = true;
   try {
     const sr = srcRect(o, img), canvas = document.createElement('canvas');
