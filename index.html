@@ -301,6 +301,7 @@ kbd{font-family:var(--mono);font-size:11px;background:var(--panel2);border:1px s
     <div class="hd"><h3 id="exT">Export &amp; print</h3><button class="ibtn" data-close><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>
     <div class="bd">
       <div class="row"><span class="lbl">Format</span><div class="seg" id="exFmt" style="flex:1"><button data-v="png" class="on">PNG</button><button data-v="jpg">JPG</button><button data-v="pdf">PDF</button></div></div>
+      <div class="row" id="exAreaRow"><span class="lbl">Export</span><div class="fld" style="flex:1"><select id="exArea"><option value="page">Whole page</option><option value="design">Just the design, cropped (no blank page)</option><option value="sel">Selected items only, cropped</option></select></div></div>
       <div class="row"><span class="lbl">Quality</span><div class="fld" style="flex:1"><select id="exDpi"><option value="300">300 DPI · print</option><option value="150">150 DPI · draft</option><option value="96">96 DPI · screen / WhatsApp</option></select></div></div>
       <div class="row" id="exPagesRow" hidden><span class="lbl">Pages</span><div class="fld" style="flex:1"><select id="exPages"><option value="all">All pages</option><option value="cur">This page only</option></select></div></div>
       <div class="row"><span class="lbl">Paper</span><div class="fld" style="flex:1"><select id="exSheet"><option value="page">Same size as the design</option><option value="A4">A4 sheet</option><option value="A3">A3 sheet</option><option value="Letter">Letter sheet</option></select></div></div>
@@ -1357,17 +1358,32 @@ async function addFontFile(f) {
 function waitImages() {
   return Promise.all(objs.filter(o => o.type === 'image').map(o => { const i = getImg(o.asset); return i instanceof HTMLImageElement && !i.complete ? new Promise(r => { i.onload = r; i.onerror = r; }) : null; }));
 }
-async function renderOut(scale, mirror, transparent) {
+// area: 'page' = the whole page; 'design' = cropped to everything on the page; 'sel' = cropped to the selection.
+// Cropping only affects the exported file, never the design itself.
+function exportBox(area) {
+  if (area !== 'design' && area !== 'sel') return null;
+  const list = (area === 'sel' ? selected() : objs).filter(o => !o.hidden);
+  const b = unionBox(list); if (!b) return null;
+  const pad = mm2px(0.5); // room for strokes and soft edges; never past the page edge (the page clips the design)
+  const x0 = Math.max(0, b.x - pad), y0 = Math.max(0, b.y - pad), x1 = Math.min(W(), b.x + b.w + pad), y1 = Math.min(H(), b.y + b.h + pad);
+  if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+  return {x: x0, y: y0, w: x1 - x0, h: y1 - y0, list};
+}
+async function renderOut(scale, mirror, transparent, area) {
   endEdit(); await waitImages();
-  const pw = W(), ph = H(), c = document.createElement('canvas');
+  const box = exportBox(area);
+  const pw = box ? box.w : W(), ph = box ? box.h : H(), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(pw * scale)); c.height = Math.max(1, Math.round(ph * scale));
   const x = c.getContext('2d');
   x.setTransform(scale, 0, 0, scale, 0, 0);
   if (mirror) { x.translate(pw, 0); x.scale(-1, 1); }
   if (!transparent) { x.fillStyle = doc.transparent ? '#ffffff' : doc.bg; x.fillRect(0, 0, pw, ph); }
-  objs.forEach(o => drawObject(x, o, scale));
+  if (box) x.translate(-box.x, -box.y);
+  (box ? objs.filter(o => box.list.includes(o)) : objs).forEach(o => drawObject(x, o, scale));
+  c.mmW = px2mm(pw); c.mmH = px2mm(ph);
   return c;
 }
+const exArea = () => ($('#exSheet').value === 'page' ? $('#exArea').value : 'page');
 const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
 function download(blob, name) {
   const url = URL.createObjectURL(blob), a = document.createElement('a');
@@ -1446,7 +1462,7 @@ function currentLayout() {
   const key = $('#exSheet').value; if (key === 'page') return null;
   const [sw, sh] = SHEETS[key]; return Object.assign(sheetLayout(+$('#exCopies').value || 1, sw, sh, doc.wmm, doc.hmm), {key});
 }
-const exportPages = () => (pageCount() > 1 && $('#exPages').value === 'all' ? doc.pages.map((_, i) => i) : [doc.cur]);
+const exportPages = () => (pageCount() > 1 && $('#exPages').value === 'all' && exArea() !== 'sel' ? doc.pages.map((_, i) => i) : [doc.cur]);
 function exInfo() {
   $('#exPagesRow').hidden = pageCount() < 2;
   if (pageCount() > 1) $('#exPages').options[0].textContent = `All ${pageCount()} pages`;
@@ -1457,7 +1473,17 @@ function exInfoOne() {
   const s = +$('#exDpi').value / DPI, sheet = $('#exSheet').value !== 'page';
   $('#exCopiesRow').hidden = !sheet; $('#exMarksRow').hidden = !sheet;
   $('#exTrRow').hidden = exFmt !== 'png' || sheet;
-  if (!sheet) { $('#exInfo').innerHTML = `Output: <b>${Math.round(W() * s)} × ${Math.round(H() * s)} px</b> · ${fmtMm(doc.wmm)} × ${fmtMm(doc.hmm)} mm`; return; }
+  $('#exAreaRow').hidden = sheet;
+  $('#exArea').options[2].disabled = !selected().length;
+  if ($('#exArea').value === 'sel' && !selected().length) $('#exArea').value = 'design';
+  if (!sheet) {
+    const box = exportBox(exArea());
+    if (exArea() !== 'page' && !box) { $('#exInfo').innerHTML = 'There is nothing on the page to export.'; return; }
+    const w = box ? box.w : W(), h = box ? box.h : H();
+    $('#exInfo').innerHTML = `Output: <b>${Math.round(w * s)} × ${Math.round(h * s)} px</b> · ${fmtMm(px2mm(w))} × ${fmtMm(px2mm(h))} mm` +
+      (box ? `<br>Cropped to ${exArea() === 'sel' ? 'the selected items' : 'your design'}: the blank page around it is left out.${exFmt === 'png' && !$('#exTr').checked ? ' Tick <b>Transparent background</b> to drop the white behind it too.' : ''}` : '');
+    return;
+  }
   const L = currentLayout();
   $('#exInfo').innerHTML = `${L.key} ${L.land ? 'landscape' : 'portrait'} · <b>${L.n} cop${L.n === 1 ? 'y' : 'ies'}</b> in ${L.cols} × ${L.rows}${L.rot ? ', turned sideways' : ''} · each ${fmtMm(doc.wmm * L.scale)} × ${fmtMm(doc.hmm * L.scale)} mm` +
     (L.scale < 0.999 ? `<br>Shrunk to ${Math.round(L.scale * 100)}% so it fits inside the ${SHEET_MARGIN} mm edge your printer cannot print on.` : '');
@@ -1491,7 +1517,8 @@ async function renderSheet(dpiScale, mirror) {
 async function buildOutput(tr) {
   const s = +$('#exDpi').value / DPI, mirror = $('#exMirror').checked;
   if ($('#exSheet').value !== 'page') return renderSheet(s, mirror);
-  return {c: await renderOut(s, mirror, tr), wmm: doc.wmm, hmm: doc.hmm, n: 1};
+  const c = await renderOut(s, mirror, tr, exArea());
+  return {c, wmm: c.mmW, hmm: c.mmH, n: 1};
 }
 async function doExport() {
   const tr = exFmt === 'png' && $('#exTr').checked && $('#exSheet').value === 'page', mirror = $('#exMirror').checked;
@@ -2605,6 +2632,8 @@ $('#exFmt').addEventListener('click', e => { const b = e.target.closest('[data-v
 $('#exDpi').addEventListener('change', exInfo);
 $('#exPages').addEventListener('change', exInfo);
 $('#exSheet').addEventListener('change', () => { $('#exCopies').dataset.touched = ''; fillCopies(); exInfo(); });
+$('#exArea').addEventListener('change', () => { if ($('#exArea').value !== 'page' && exFmt === 'png') $('#exTr').checked = true; exInfo(); });
+$('#exTr').addEventListener('change', exInfo);
 $('#exCopies').addEventListener('change', () => { $('#exCopies').dataset.touched = '1'; exInfo(); });
 $('#exGo').addEventListener('click', doExport);
 $('#exPrint').addEventListener('click', doPrint);
