@@ -151,6 +151,14 @@ footer .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 18px}
 .keys div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #2a2e36;padding:4px 0}
 kbd{font-family:var(--mono);font-size:11px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--text)}
+#ctxMenu{position:fixed;z-index:70;min-width:210px;background:#1a1c21;border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 12px 36px rgba(0,0,0,.5)}
+#ctxMenu[hidden]{display:none}
+#ctxMenu .ctxh{font-size:11px;color:var(--muted,#9aa0aa);padding:5px 10px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px}
+#ctxMenu button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:18px;background:none;border:0;color:var(--text);font:inherit;font-size:13px;padding:7px 10px;border-radius:6px;cursor:pointer;text-align:left}
+#ctxMenu button:hover:not(:disabled){background:rgba(245,166,35,.16)}
+#ctxMenu button:disabled{opacity:.4;cursor:default}
+#ctxMenu kbd{font:11px ui-monospace,monospace;color:var(--muted,#9aa0aa)}
+#ctxMenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
 #areaBar{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);display:flex;gap:12px;align-items:center;background:#064e3b;border:1px solid #10b981;color:#ecfdf5;padding:8px 10px 8px 14px;border-radius:10px;z-index:59;box-shadow:0 8px 30px rgba(0,0,0,.4);max-width:calc(100vw - 32px)}
 #areaBar[hidden]{display:none}
 #toast{position:fixed;left:50%;top:60px;max-width:calc(100vw - 32px);transform:translateX(-50%);background:#0e0f12;border:1px solid var(--line);color:var(--text);padding:8px 14px;border-radius:8px;z-index:60;box-shadow:0 8px 30px rgba(0,0,0,.4)}
@@ -436,6 +444,7 @@ kbd{font-family:var(--mono);font-size:11px;background:var(--panel2);border:1px s
 <input type="file" id="fProj" accept=".json,.wstudio,application/json" hidden>
 <input type="file" id="fFont" accept=".ttf,.otf,.woff,.woff2" hidden>
 <div id="toast" hidden></div>
+<div id="ctxMenu" hidden role="menu"></div>
 <div id="areaBar" hidden><span>Drag a box over the words you want to edit. Only that part changes.</span><button class="btn" data-act="areaCancel">Cancel</button></div>
 
 <script>
@@ -2230,7 +2239,33 @@ async function ocrArea(o, r, lang) {
     toast(e && e.message === 'offline' ? 'The text reader needs internet the first time.' : 'The text in that box could not be read.');
   }
 }
-cv.addEventListener('contextmenu', e => e.preventDefault());
+// right-click an object: arrange it (front / back) and other quick actions
+cv.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (areaPick) return;
+  const p = pt(e), hit = hitTest(p.x, p.y) || hitTest(p.x, p.y, true);
+  if (!hit) { hideCtx(); return; }
+  if (!isSel(hit)) { if (editingId) endEdit(); select(hit.id); refreshAll(); }
+  const l = selected(), locked = l.every(q => q.locked), n = l.length;
+  const m = $('#ctxMenu');
+  m.innerHTML = `<div class="ctxh">${n > 1 ? n + ' objects' : esc(hit.name || typeLabel(hit))}</div>
+    <button data-act="ord-front">Bring to front<kbd>Shift+]</kbd></button>
+    <button data-act="ord-fwd">Bring forward<kbd>]</kbd></button>
+    <button data-act="ord-bwd">Send backward<kbd>[</kbd></button>
+    <button data-act="ord-back">Send to back<kbd>Shift+[</kbd></button>
+    <hr><button data-act="dup">Duplicate<kbd>Ctrl+D</kbd></button>
+    <button data-act="lock">${locked ? 'Unlock' : 'Lock'}</button>
+    <button data-act="del" ${locked ? 'disabled' : ''}>Delete<kbd>Del</kbd></button>`;
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + 'px';
+});
+function hideCtx() { const m = $('#ctxMenu'); if (m) m.hidden = true; }
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#ctxMenu')) hideCtx(); }, true);
+document.addEventListener('click', e => { if (e.target.closest('#ctxMenu button')) setTimeout(hideCtx, 0); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideCtx(); });
+window.addEventListener('blur', hideCtx);
 cv.addEventListener('mousedown', e => e.preventDefault());
 stage.addEventListener('wheel', e => {
   e.preventDefault();
@@ -2299,8 +2334,8 @@ document.addEventListener('keydown', e => {
   if (k === 'arrowright') { e.preventDefault(); nudge(step, 0); }
   if (k === 'arrowup') { e.preventDefault(); nudge(0, -step); }
   if (k === 'arrowdown') { e.preventDefault(); nudge(0, step); }
-  if (k === ']') order(e.shiftKey ? 'front' : 'fwd');
-  if (k === '[') order(e.shiftKey ? 'back' : 'bwd');
+  if (k === ']' || k === '}' || e.code === 'BracketRight') { e.preventDefault(); order(e.shiftKey ? 'front' : 'fwd'); }
+  if (k === '[' || k === '{' || e.code === 'BracketLeft') { e.preventDefault(); order(e.shiftKey ? 'back' : 'bwd'); }
   if (k === '?' || (k === '/' && e.shiftKey)) openDlg('#helpDlg');
   if (k === 'pagedown') { e.preventDefault(); switchPage(doc.cur + 1); }
   if (k === 'pageup') { e.preventDefault(); switchPage(doc.cur - 1); }
@@ -2381,8 +2416,11 @@ function renderProps() {
     ${num('rot', o.rot || 0, {l: '∠', kind: 'num', step: 1, u: '°', aria: 'Rotation'})}
     <div class="row" style="justify-content:flex-end">${ab('flipH', 'flipH', 'Flip horizontal', o.flipX ? 'on' : '')}${ab('flipV', 'flipV', 'Flip vertical', o.flipY ? 'on' : '')}</div></div>
     ${(isImg && o.nw) ? `<div class="note">Print quality at this size: <b data-out="ppi">${Math.round((o.cw ?? o.nw) / (px2mm(o.w) / 25.4))}</b> pixels per inch${''}</div>` : ''}
-    <div class="row" style="justify-content:space-between">${ab('al-aL', 'aL', 'Align left to page')}${ab('al-aC', 'aC', 'Centre horizontally on page')}${ab('al-aR', 'aR', 'Align right to page')}${ab('al-aT', 'aT', 'Align top to page')}${ab('al-aM', 'aM', 'Centre vertically on page')}${ab('al-aB', 'aB', 'Align bottom to page')}</div>
-    <div class="row" style="justify-content:space-between">${ab('ord-front', 'front', 'Bring to front (Shift+])')}${ab('ord-fwd', 'fwd', 'Bring forward (])')}${ab('ord-bwd', 'back', 'Send backward ([)')}${ab('ord-back', 'bottom', 'Send to back (Shift+[)')}</div></div>`;
+    <div class="row" style="justify-content:space-between">${ab('al-aL', 'aL', 'Align left to page')}${ab('al-aC', 'aC', 'Centre horizontally on page')}${ab('al-aR', 'aR', 'Align right to page')}${ab('al-aT', 'aT', 'Align top to page')}${ab('al-aM', 'aM', 'Centre vertically on page')}${ab('al-aB', 'aB', 'Align bottom to page')}</div></div>
+  <div class="sec"><h4>Arrange · in front or behind</h4>
+    <div class="g2"><button class="btn" data-act="ord-front" title="Shift+]">Bring to front</button><button class="btn" data-act="ord-back" title="Shift+[">Send to back</button>
+    <button class="btn" data-act="ord-fwd" title="]">Forward one</button><button class="btn" data-act="ord-bwd" title="[">Backward one</button></div>
+    <div class="note">Or right-click an object on the page. The Layers tab shows the order too: top of the list is in front.</div></div>`;
   if (isText) {
     const fl = FONTS.concat(Object.keys(fonts)); if (!fl.includes(o.font)) fl.push(o.font);
     h += `<div class="sec"><h4>Text</h4>
@@ -2468,8 +2506,11 @@ function multiProps() {
   <div class="sec"><h4>Position</h4>
     <div class="g2">${num('x', fmtMm(px2mm(b.x)), {l: 'X', kind: 'mm', step: 0.5, u: 'mm'})}${num('y', fmtMm(px2mm(b.y)), {l: 'Y', kind: 'mm', step: 0.5, u: 'mm'})}
     ${num('w', fmtMm(px2mm(b.w)), {l: 'W', kind: 'mm', u: 'mm', dis: true})}${num('h', fmtMm(px2mm(b.h)), {l: 'H', kind: 'mm', u: 'mm', dis: true})}</div>
-    <div class="row" style="justify-content:space-between">${ab('al-aL', 'aL', 'Align left to page')}${ab('al-aC', 'aC', 'Centre horizontally on page')}${ab('al-aR', 'aR', 'Align right to page')}${ab('al-aT', 'aT', 'Align top to page')}${ab('al-aM', 'aM', 'Centre vertically on page')}${ab('al-aB', 'aB', 'Align bottom to page')}</div>
-    <div class="row" style="justify-content:space-between">${ab('ord-front', 'front', 'Bring to front')}${ab('ord-fwd', 'fwd', 'Bring forward')}${ab('ord-bwd', 'back', 'Send backward')}${ab('ord-back', 'bottom', 'Send to back')}</div></div>
+    <div class="row" style="justify-content:space-between">${ab('al-aL', 'aL', 'Align left to page')}${ab('al-aC', 'aC', 'Centre horizontally on page')}${ab('al-aR', 'aR', 'Align right to page')}${ab('al-aT', 'aT', 'Align top to page')}${ab('al-aM', 'aM', 'Centre vertically on page')}${ab('al-aB', 'aB', 'Align bottom to page')}</div></div>
+  <div class="sec"><h4>Arrange · in front or behind</h4>
+    <div class="g2"><button class="btn" data-act="ord-front" title="Shift+]">Bring to front</button><button class="btn" data-act="ord-back" title="Shift+[">Send to back</button>
+    <button class="btn" data-act="ord-fwd" title="]">Forward one</button><button class="btn" data-act="ord-bwd" title="[">Backward one</button></div>
+    <div class="note">Or right-click an object on the page. The Layers tab shows the order too: top of the list is in front.</div></div>
   <div class="sec"><h4>Effects</h4>${range('_mop', Math.round((list[0].opacity ?? 1) * 100), 0, 100, 1, 'Opacity', 'num', Math.round((list[0].opacity ?? 1) * 100) + '%')}</div>`;
 }
 function toolSection() {
@@ -2584,7 +2625,7 @@ let layT = null; const renderLayersSoon = () => { clearTimeout(layT); layT = set
 function renderLayers() {
   const el = $('#layers');
   if (!objs.length) { el.innerHTML = '<div class="empty">No layers yet.<br>Add text, a shape or a photo to start.</div>'; return; }
-  el.innerHTML = objs.slice().reverse().map(o => `<div class="lay${isSel(o) ? ' on' : ''}${o.hidden ? ' hid' : ''}" data-id="${o.id}" draggable="true">
+  el.innerHTML = `<div class="note" style="padding:8px 10px 6px">Top of the list is in front. Drag a layer up or down to move it, or right-click an object on the page.</div>` + objs.slice().reverse().map(o => `<div class="lay${isSel(o) ? ' on' : ''}${o.hidden ? ' hid' : ''}" data-id="${o.id}" draggable="true">
     <span class="ic">${svg(o.type === 'path' ? 'path' : o.type === 'poly' ? 'poly' : o.type)}</span>${o.group ? '<span class="gchip" title="Part of a group">G</span>' : ''}
     <span class="nm" title="${esc(o.name)}">${esc(o.name || typeLabel(o))}</span>
     <button class="ibtn" data-lay="hide" title="${o.hidden ? 'Show' : 'Hide'}">${svg(o.hidden ? 'eyeoff' : 'eye')}</button>
