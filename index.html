@@ -391,6 +391,9 @@ kbd{font-family:var(--mono);font-size:11px;background:var(--panel2);border:1px s
       </div>
       <div class="impopts" id="impOpts" hidden>
         <div class="row"><span class="lbl">Pages</span><div class="fld"><select id="impPages"></select></div></div>
+        <div class="row"><span class="lbl">Put it</span><div class="fld"><select id="impWhere">
+          <option value="here">Into this design, as a page</option>
+          <option value="new">As a separate new design</option></select></div></div>
         <div class="row"><span class="lbl">Read text</span><div class="fld"><select id="impMode">
           <option value="auto">Automatic (recommended)</option>
           <option value="ocr">Read it as a scan (OCR)</option>
@@ -3378,6 +3381,8 @@ function openImport(file) {
   endEdit();
   imp = {busy: false};
   $('#impOpts').hidden = true; $('#impGo').disabled = true; impSay('');
+  // a design with work on it gets the document added to it; an empty one is simply replaced
+  ensurePages(); $('#impWhere').value = allObjs().length ? 'here' : 'new';
   $('#impPickT').textContent = 'Choose a PDF, or a photo / scan of a document';
   $('#impPickN').textContent = 'Or drop it here. Every line of text becomes editable.';
   openDlg('#pdfDlg');
@@ -3456,8 +3461,10 @@ async function runImport() {
   imp.busy = true; imp.cancel = false; $('#impGo').disabled = true;
   const baseName = imp.file.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 50) || 'Imported document';
   let made = 0, usedOcr = false, textCount = 0;
+  const here = $('#impWhere').value === 'here';
   try {
     await flushSave();
+    if (here) ensurePages();
     for (const n of list) {
       if (imp.cancel) break;
       const tag = list.length > 1 ? `Page ${n} of ${list.length}: ` : '';
@@ -3475,6 +3482,13 @@ async function runImport() {
       const paras = mode === 'none' ? [] : await readPage(pg.canvas, lines, Object.assign({ocr}, opts), m => impSay(tag + m));
       textCount += paras.length;
       const pw = Math.round(pg.wmm * 10) / 10, ph = Math.round(pg.hmm * 10) / 10;
+      if (here) {
+        // into the design that is open: fill the page on screen if it is empty, otherwise add a page after it
+        if (made === 0 && !objs.length) { doc.wmm = pw; doc.hmm = ph; doc.bg = '#ffffff'; doc.transparent = false; }
+        else insertPage({wmm: pw, hmm: ph, bg: '#ffffff'}, doc.cur + 1, true, true);
+        objs.push(...pageObjects(pg.canvas, paras, pg.f, `${baseName.slice(0, 30)} p${n}`));
+        made++; continue;
+      }
       if (made > 0) {
         // later pages join the design opened from the first page
         insertPage({wmm: pw, hmm: ph, bg: '#ffffff'}, doc.pages.length, true, true);
@@ -3493,9 +3507,10 @@ async function runImport() {
       made++;
     }
     if (!made) { impSay('Stopped.'); return; }
-    if (made > 1) { switchPage(0); resetHistory(); if (db) await flushSave(true); }
+    if (here) { one(null); fit(); refreshAll(); commit(); if (db) await flushSave(true); }
+    else if (made > 1) { switchPage(0); resetHistory(); if (db) await flushSave(true); }
     closeDlg('#pdfDlg'); impSay('');
-    toast(`${made > 1 ? made + ' pages opened as one design (see the page strip below). ' : ''}${textCount ? `${textCount} text box${textCount > 1 ? 'es are' : ' is'} ready to edit` : mode === 'none' ? 'The page is in as a picture. Double-click it to make its text editable' : 'No text was found, so the page came in as a picture. Double-click it, or press Make the page text editable, to read it as a scan'}${usedOcr && textCount ? '. Check spellings from the scan' : ''}.`);
+    toast(`${here ? `Added as page ${doc.cur + 2 - made}${made > 1 ? `–${doc.cur + 1}` : ''} of this design. Your other pages are untouched. ` : made > 1 ? made + ' pages opened as one design (see the page strip below). ' : ''}${textCount ? `${textCount} text box${textCount > 1 ? 'es are' : ' is'} ready to edit` : mode === 'none' ? 'The page is in as a picture. Double-click it to make its text editable' : 'No text was found, so the page came in as a picture. Double-click it, or press Make the page text editable, to read it as a scan'}${usedOcr && textCount ? '. Check spellings from the scan' : ''}.`);
     setTool('select');
   } catch (e) {
     impSay(esc(e.message || 'Something went wrong while reading this file.'), true);
