@@ -2,7 +2,7 @@
 
 A print-shop design studio in one HTML file: mugs, T-shirts, caps, plates, flyers, business cards, certificates and stickers, designed at 300 DPI.
 
-**Open it:** https://webstar-7.github.io/studio/
+**Open it:** https://studio.nyansatek.systems/
 
 - Text, shapes, photos, crop, eraser, knife, layers, groups, undo
 - Multiple pages in one design: add, duplicate, reorder and delete pages, or bring in any saved design as pages
